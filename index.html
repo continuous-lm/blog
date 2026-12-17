@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="Continuous diffusion and flow models are emerging as a powerful paradigm for language generation. We explore what transfers from image diffusion, where those intuitions break down, and what becomes possible when we design continuous models specifically for language.">
+  <meta property="og:title" content="Beyond the Words: A Continuous View of Language Generation">
+  <meta property="og:description" content="Continuous diffusion and flow models are emerging as a powerful paradigm for language generation. We explore what transfers from image diffusion, where those intuitions break down, and what becomes possible when we design continuous models specifically for language.">
+  <meta property="og:type" content="article">
+  <meta property="og:url" content="https://continuous-lm.github.io/blog/">
+  <title>Beyond the Words: A Continuous View of Language Generation</title>
+  <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..700;1,6..72,300..700&family=JetBrains+Mono:wght@400..700&display=swap">
+  <link rel="preload" href="../assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+  <link rel="stylesheet" href="../site.css">
+  <link rel="stylesheet" href="blog.css?v=20261217e">
+  <script src="../theme.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js" defer></script>
+  <script src="../site.js" defer></script>
+  <script src="blog.js?v=20261206" defer></script>
+</head>
+<!--
+  Blog post rendered from the blog Markdown drafts. The section wrappers and figure embeds provide the site layout.
+
+  Writing this post:
+  - Cite with <cite data-keys="key1,key2"></cite>, using keys from the survey's citation_final.bib.
+    The numbers inside each cite and the reference list between the refs markers are generated. After adding or
+    removing a citation, run scripts/build_refs.py (its usage is at the top of the file).
+  - Interactive figures are separate, self-contained pages in figures/, embedded with
+    <figure id="fig-..."><iframe class="fig-embed" src="figures/....html"></iframe><figcaption>...</figcaption></figure>.
+    blog.js numbers the figures and fills <a class="fig-ref" href="#fig-..."></a> with "Figure N".
+    The figures repeat a common block of styles and helpers. Edit it in figures/loss-landscape.html and copy it to
+    the others with scripts/sync_figure_kit.py.
+-->
+<body class="blog">
+  <a class="skip-link" href="#main">Skip to content</a>
+  <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode"><svg class="icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg></button>
+  <nav id="contents" class="contents-nav" aria-label="Page contents" inert>
+    <button class="contents-toggle" aria-expanded="false" aria-controls="contents-list"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12"/></svg><span>Contents</span><span class="contents-current" aria-hidden="true">Overview</span></button>
+    <p class="contents-heading">Contents</p>
+    <ol id="contents-list" class="contents-list">
+      <li><a href="#overview" aria-current="location"><span>Overview</span></a></li>
+      <li><a class="contents-part" href="#part-1"><span>I. Motivation</span></a></li>
+      <li>
+        <a class="contents-part" href="#part-2"><span>II. Designing continuous generative models for language</span></a>
+        <ol class="contents-subsections">
+          <li><a href="#representation"><span>1. Continuous representation of language</span></a></li>
+          <li><a href="#target"><span>2. Regress or classify?</span></a></li>
+          <li><a href="#schedule"><span>3. No token is “coarse” or “fine”</span></a></li>
+          <li><a href="#order"><span>4. Denoising tokens at different speeds</span></a></li>
+          <li><a href="#self-conditioning"><span>5. Recycling and looping</span></a></li>
+          <li><a href="#few-step"><span>6. Compressing the flow into few-step generators</span></a></li>
+          <li><a href="#guidance"><span>7. Controlling through gradients</span></a></li>
+          <li><a href="#evaluation"><span>8. What counts as good text?</span></a></li>
+        </ol>
+      </li>
+      <li><a class="contents-part" href="#part-3"><span>III. Open problems</span></a></li>
+      <li><a href="#outlook"><span>Outlook</span></a></li>
+      <li><a href="#references"><span>References</span></a></li>
+      <li><a href="#citation"><span>Citation</span></a></li>
+    </ol>
+  </nav>
+
+  <main id="main">
+    <header id="overview" class="post-header wrap">
+      <div><a class="back-link" href="../">← Back to project page</a></div>
+      <h1 class="post-title">Beyond the Words: A Continuous View of Language Generation</h1>
+      <dl class="byline">
+        <div>
+          <dt>Authors</dt>
+          <dd>
+            <a href="https://sophtang.github.io/" target="_blank" rel="noopener">Sophia Tang</a><sup>1</sup>,
+            <a href="https://david3684.github.io/" target="_blank" rel="noopener">Chanhyuk Lee</a><sup>2</sup>,
+            <a href="https://flooreijkelboom.github.io/" target="_blank" rel="noopener">Floor Eijkelboom</a><sup>3</sup>,
+            <a href="https://jw9730.github.io/" target="_blank" rel="noopener">Jinwoo Kim</a><sup>2</sup>
+          </dd>
+        </div>
+        <div>
+          <dt>Affiliations</dt>
+          <dd><sup>1</sup>University of Pennsylvania <sup>2</sup>KAIST <sup>3</sup>University of Amsterdam</dd>
+        </div>
+        <div>
+          <dt>Published</dt>
+          <dd><time datetime="2026-12">December 2026</time></dd>
+        </div>
+      </dl>
+      <p class="post-tldr"><strong>TL;DR:</strong> Continuous diffusion and flow models are emerging as a powerful paradigm for language generation. We explore what transfers from image diffusion, where those intuitions break down, and what becomes possible when we design continuous models specifically for language.</p>
+      <p class="post-source">For a broader review of literature, see our survey, <a href="https://www.alphaxiv.org/abs/2611.continuous-diffusion-flow-language-models"><em>A Survey on Continuous Diffusion and Flow Language Models</em></a>.</p>
+      <hr class="post-rule tldr-rule">
+    </header>
+
+    <article class="post wrap">
+
+      <section id="intro" class="post-intro" aria-label="Introduction">
+        <p>When James Clerk Maxwell developed his theory of electromagnetism, he drew heavily on ideas from mechanics, modeling electric and magnetic fields through fluid flows and spinning molecular vortices<cite data-keys="maxwell1856faraday,maxwell1861physical">[<a href="#ref-maxwell1856faraday">1</a>, <a href="#ref-maxwell1861physical">2</a>]</cite>. These analogies helped him develop a theory that went far beyond the mechanical picture that inspired it<cite data-keys="einstein1905electrodynamics">[<a href="#ref-einstein1905electrodynamics">3</a>]</cite>.</p>
+
+        <p>Many of the ideas behind image and video diffusion are now finding their way into language. Continuous diffusion and flow models have become a serious approach to language generation, offering ways to generate in parallel and to rethink how we represent and control text<sup class="fn"><a href="#fn-history" id="fnref-history">1</a></sup>.</p>
+
+        <p>Language gives us a chance to revisit the assumptions behind these methods. Which intuitions from image generation carry over naturally to language? Which need to be reconsidered in light of its categorical structure? And what new principles might emerge when we design continuous generative models specifically for language? We explore these questions in this blog post.</p>
+      </section>
+
+      <!-- ============================== Part I ============================== -->
+      <header class="part" id="part-1">
+        <p class="part-label">Part I</p>
+        <h2 id="h-part-1">Why generate language in continuous space?</h2>
+      </header>
+
+      <section class="part-body" aria-labelledby="h-part-1">
+        <p>While autoregressive LLMs exploit the parallelism of modern accelerators during training, their generation is serial, emitting one discrete token at a time and stalling on memory bandwidth<cite data-keys="pope2023efficiently">[<a href="#ref-pope2023efficiently">4</a>]</cite>. Yet this bottleneck may be a byproduct inherited from human communication and less of a fundamental necessity. Neuroscientists and cognitive scientists view human thought as parallel, continuous, and high-dimensional<cite data-keys="saxena2019towards">[<a href="#ref-saxena2019towards">5</a>]</cite>, while suggesting that language is serial and categorical because it must communicate thoughts over a noisy, low-bandwidth physical channel, where a discrete codebook helps resist error<cite data-keys="shannon1948mathematical,nowak1999evolution,fedorenko2024language">[<a href="#ref-shannon1948mathematical">6</a>, <a href="#ref-nowak1999evolution">7</a>, <a href="#ref-fedorenko2024language">8</a>]</cite>. Although discrete tokens feel native to computers, digital hardware already handles error correction below the floating-point layer, leaving neural networks free to compute over continuous representations <em>in parallel</em>.</p>
+
+        <p>Diffusion and flow models are prominent approaches to parallel language generation, with both discrete- and continuous-state formulations (see<cite data-keys="dieleman2026continuousdlms,tang2026survey">[<a href="#ref-dieleman2026continuousdlms">9</a>, <a href="#ref-tang2026survey">10</a>]</cite>). Here we focus on the latter, which evolve a continuous representation of the sequence, allowing multiple positions to be generated and refined jointly. In this approach, discrete tokens are represented as continuous vectors $\boldsymbol{x}_1$ and mixed with Gaussian noise $\boldsymbol{x}_0$ along a continuous interpolant $\boldsymbol{x}_t = (1-t)\,\boldsymbol{x}_0 + t\,\boldsymbol{x}_1$<cite data-keys="lipman2023flow,liu2023flow">[<a href="#ref-lipman2023flow">11</a>, <a href="#ref-liu2023flow">12</a>]</cite>. A denoiser is trained to infer the expectation of the clean sequence from the noisy state, $D_t(\boldsymbol{x}) = \mathbb{E}[\boldsymbol{x}_1 \mid \boldsymbol{x}_t = \boldsymbol{x}]$<cite data-keys="li2022diffusion,dieleman2022continuous">[<a href="#ref-li2022diffusion">13</a>, <a href="#ref-dieleman2022continuous">14</a>]</cite>. Generation then starts from noise $\boldsymbol{x}_0$ at $t = 0$, integrates the probability flow ordinary differential equation (ODE)</p>
+
+        $$\dot{\boldsymbol{x}}_t = \frac{D_t(\boldsymbol{x}_t) - \boldsymbol{x}_t}{1-t}$$
+
+        <p>to $t = 1$, and maps the resulting vectors back to discrete tokens. The ODE defines a <em>flow map</em> $X_{s,t}(\boldsymbol{x}_s)$ that jumps directly from time $s$ to $t$<cite data-keys="boffi2025build,roos2026categorical,lee2026flow,potaptchik2026discrete">[<a href="#ref-boffi2025build">15</a>, <a href="#ref-roos2026categorical">16</a>, <a href="#ref-lee2026flow">17</a>, <a href="#ref-potaptchik2026discrete">18</a>]</cite>, enabling one- or few-step distillation for highly parallel generation.</p>
+
+        <p>Turning this formulation into a working model, however, is not straightforward. It requires a full stack of design choices, including the representation, the order in which tokens are resolved, and how predictions are refined, making it natural to start from the recipe established by image and video generation tuned on continuous pixels for years. While these techniques often help drastically accelerate language model development, we will see where the categorical structure of language breaks them, and then how to adapt these techniques specifically for language.</p>
+      </section>
+
+      <!-- ============================== Part II ============================== -->
+      <header class="part" id="part-2">
+        <p class="part-label">Part II</p>
+        <h2>Designing continuous generative models for language</h2>
+      </header>
+
+      <section id="representation" aria-labelledby="h-representation">
+        <h3 id="h-representation"><span class="sec-num">1</span>Continuous representation of language</h3>
+
+        <p>Every continuous generative model for language begins with a fundamental choice: the space in which generation takes place. Unlike images, whose pixels can be treated as continuous coordinates within a continuous space, language consists of categorical symbols with no canonical continuous geometry.</p>
+
+        <p>The choice of representation defines the geometry of the generative problem: its dimensionality, the distances between tokens, how noise destroys information, and how we decode continuous predictions.</p>
+
+        <div class="table-scroll">
+          <table class="compare">
+            <thead><tr><th scope="col">Representation</th><th scope="col">Dimensionality</th><th scope="col">Distances</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">a one-hot vector</th><td>$V$</td><td>all equal</td></tr>
+              <tr><th scope="row">a binary code</th><td>$\lceil \log_2 V \rceil$</td><td>set by code assignment</td></tr>
+              <tr><th scope="row">an embedding vector</th><td>$d \ll V$</td><td>learned or pretrained</td></tr>
+              <tr><th scope="row">a point on the sphere</th><td>$d$</td><td>angular distance</td></tr>
+              <tr><th scope="row">an encoder output</th><td>$d$</td><td>learned or pretrained</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Each choice comes with a tradeoff. One-hot vectors<cite data-keys="roos2026categorical,lee2026flow,potaptchik2026discrete,eijkelboom2024variational">[<a href="#ref-roos2026categorical">16</a>, <a href="#ref-lee2026flow">17</a>, <a href="#ref-potaptchik2026discrete">18</a>, <a href="#ref-eijkelboom2024variational">19</a>]</cite>, and similarly simplex or (hyper)spherical encodings over the full vocabulary<cite data-keys="han2023ssd,mahabadi2024tess,stark2024dirichlet,davis2024fisher,deschenaux2026language">[<a href="#ref-han2023ssd">20</a>, <a href="#ref-mahabadi2024tess">21</a>, <a href="#ref-stark2024dirichlet">22</a>, <a href="#ref-davis2024fisher">23</a>, <a href="#ref-deschenaux2026language">24</a>]</cite>, are simple and symmetric, but scale poorly: a sequence of length $L$ requires $L \times V$ coordinates, with the vocabulary size $V$ typically in the tens of thousands. Binary codes cut this to fewer than twenty coordinates per token, but tie token distances to an arbitrary token assignment<cite data-keys="chen2022analog,batzolis2026cobit">[<a href="#ref-chen2022analog">25</a>, <a href="#ref-batzolis2026cobit">26</a>]</cite>.</p>
+
+        <p>A compact embedding table $E \in \mathbb{R}^{d \times V}$ ($d \ll V$)<cite data-keys="li2022diffusion,dieleman2022continuous,strudel2022self">[<a href="#ref-li2022diffusion">13</a>, <a href="#ref-dieleman2022continuous">14</a>, <a href="#ref-strudel2022self">27</a>]</cite> reduces the ambient dimensionality while offering flexible geometry, but it introduces training pathologies of its own. If $E$ is learned jointly with the denoiser, the model can cheat to lower the loss by collapsing or blowing up the embeddings (<a class="fig-ref" href="#fig-embedding">Figure 1</a>), forcing regularization or normalization onto a sphere<cite data-keys="li2022diffusion,dieleman2022continuous,gao2022empowering,chen2026langflow,gulrajani2023likelihood">[<a href="#ref-li2022diffusion">13</a>, <a href="#ref-dieleman2022continuous">14</a>, <a href="#ref-gao2022empowering">28</a>, <a href="#ref-chen2026langflow">29</a>, <a href="#ref-gulrajani2023likelihood">30</a>]</cite>. Using a frozen, pretrained $E$ avoids collapse<cite data-keys="strudel2022self">[<a href="#ref-strudel2022self">27</a>]</cite>, but embeddings trained for autoregressive language modeling are rarely shaped well for standard Gaussian diffusion, since their norms and pairwise distances are uneven and not calibrated for isotropic noise. Finally, a learned encoder-decoder can map text into a continuous latent space<cite data-keys="lovelace2023latent,meshchaninov2026cosmos,shabalin2025tencdm,hu2026elf">[<a href="#ref-lovelace2023latent">31</a>, <a href="#ref-meshchaninov2026cosmos">32</a>, <a href="#ref-shabalin2025tencdm">33</a>, <a href="#ref-hu2026elf">34</a>]</cite>, but it faces similar training challenges<cite data-keys="meshchaninov2026train,guo2026continuous">[<a href="#ref-meshchaninov2026train">35</a>, <a href="#ref-guo2026continuous">36</a>]</cite>. For instance, a space that reconstructs text well is not necessarily easy to generate in<cite data-keys="zhang2026scaling">[<a href="#ref-zhang2026scaling">37</a>]</cite>, as small vector errors can flip the decoded token<cite data-keys="du2026continuous">[<a href="#ref-du2026continuous">38</a>]</cite>.</p>
+
+        <figure id="fig-embedding" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/embedding-table.html?rev=20261208d" title="Interactive figure: training a small embedding table with squared error or cross-entropy" height="488" loading="lazy"></iframe>
+          <figcaption><strong>Training an embedding table.</strong> The loss can be lowered by moving the tokens. With squared error, the six tokens collapse to one point. With cross-entropy, they grow without bound unless their norm is fixed.</figcaption>
+        </figure>
+
+        <p>The choice of representation interacts with nearly every subsequent design decision, beginning with what the model learns to predict.</p>
+      </section>
+
+      <section id="target" aria-labelledby="h-target">
+        <h3 id="h-target"><span class="sec-num">2</span>Regress or classify?</h3>
+
+        <p>For images, the network can predict the noise-free image ($\boldsymbol{x}$-prediction), the noise, or the velocity via regression. Because the three are related by affine transformations at a fixed noisy state and time, their optimal predictions are mathematically equivalent, although their parameterizations and training losses can differ: given the denoiser $D_t(\boldsymbol{x}) = \mathbb{E}[\boldsymbol{x}_1 \mid \boldsymbol{x}_t = \boldsymbol{x}]$, the velocity is $b_t(\boldsymbol{x}) = \big(D_t(\boldsymbol{x}) - \boldsymbol{x}\big)/(1-t)$, and the noise and the score follow in the same way.</p>
+
+        <p>For language, this mathematical equivalence still holds, but the categorical structure of the data introduces an important asymmetry in how these quantities can be parameterized and learned. When each token is represented by a vocabulary vector, denoising admits a natural classification formulation: rather than directly regressing a continuous vector, we can predict a posterior distribution over the possible clean tokens<cite data-keys="dieleman2022continuous,lee2026flow,chen2026langflow">[<a href="#ref-dieleman2022continuous">14</a>, <a href="#ref-lee2026flow">17</a>, <a href="#ref-chen2026langflow">29</a>]</cite>. Since the clean vector at position $\ell$ is one of the vocabulary vectors $\boldsymbol{e}_1, \dots, \boldsymbol{e}_V$, the ideal denoiser output is the conditional expectation</p>
+
+        $$D_t(\boldsymbol{x})^\ell = \sum_{k=1}^{V} \mathbb{P}\big(\boldsymbol{x}_1^\ell = \boldsymbol{e}_k \mid \boldsymbol{x}_t = \boldsymbol{x}\big)\, \boldsymbol{e}_k.$$
+
+        <p>One way to estimate the denoiser is therefore to predict a posterior distribution over the vocabulary at each position, then take the expected embedding (<a class="fig-ref" href="#fig-simplex">Figure 2</a>). The model learns a categorical prediction problem, but the resulting vector field is continuous.</p>
+
+        <figure id="fig-simplex" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/simplex-denoiser.html?rev=20261208" title="Interactive figure: the optimal denoiser of a one-hot token lies on the simplex" height="473" loading="lazy"></iframe>
+          <figcaption><strong>Denoising as classification.</strong> When vocabulary embeddings are used, the ideal denoiser outputs the denoising probability-weighted average of the embeddings, a point inside the triangle.</figcaption>
+        </figure>
+
+        <p>This brings two practical benefits over direct regression of velocity or noise. First, the per-example velocity and noise targets contain dense Gaussian components across the ambient coordinates, which can be difficult to predict directly when the state dimension far exceeds the network’s hidden width, which is true for one-hot vectors<cite data-keys="lee2026flow">[<a href="#ref-lee2026flow">17</a>]</cite>. Second, predicting posteriors through a softmax head lets us train with cross-entropy instead of squared error. While cross-entropy and squared error on softmax probabilities ($\mathcal{L}_{\mathrm{SE}} = \lVert \boldsymbol{p} - \boldsymbol{y} \rVert_2^2$) are both minimized by the true posterior<cite data-keys="gneiting2007strictly,banerjee2005optimality">[<a href="#ref-gneiting2007strictly">39</a>, <a href="#ref-banerjee2005optimality">40</a>]</cite>, their gradients w.r.t. the logits $\boldsymbol{z}$ differ: with probabilities $\boldsymbol{p} = \operatorname{softmax}(\boldsymbol{z})$ and one-hot label $\boldsymbol{y}$,</p>
+
+        $$\nabla_{\boldsymbol{z}}\, \mathcal{L}_{\mathrm{CE}} = \boldsymbol{p} - \boldsymbol{y}, \qquad \nabla_{\boldsymbol{z}}\, \mathcal{L}_{\mathrm{SE}} = 2\,\big(\operatorname{diag}(\boldsymbol{p}) - \boldsymbol{p}\boldsymbol{p}^{\top}\big)\,(\boldsymbol{p} - \boldsymbol{y}).$$
+
+        <p>The extra factor in the squared-error gradient is the softmax Jacobian, which can significantly weaken the learning signal for a correct token assigned low probability<cite data-keys="golik2013cross">[<a href="#ref-golik2013cross">41</a>]</cite>. At uniform initialization, $p_k = 1/V$ for every $k$, the relationship is exact:</p>
+
+        $$\nabla_{\boldsymbol{z}} \mathcal{L}_{\mathrm{SE}} = \frac{2}{V}\,\nabla_{\boldsymbol{z}} \mathcal{L}_{\mathrm{CE}}.$$
+
+        <p>For a vocabulary of 50,000 tokens, the squared-error logit gradient is initially 25,000 times smaller than the cross-entropy gradient (<a class="fig-ref" href="#fig-loss">Figure 3</a>).</p>
+
+        <figure id="fig-loss" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/loss-landscape.html?rev=20261208d" title="Interactive figure: cross-entropy and squared error on a softmax output" height="481" loading="lazy"></iframe>
+          <figcaption><strong>Gradients of denoising cross-entropy and squared error.</strong> From a uniform guess over $V$ tokens, cross-entropy pushes the correct token at full strength while squared error is much weaker.</figcaption>
+        </figure>
+
+        <p>Denoiser prediction therefore offers a structural advantage when the representation admits categorical prediction. For learned encoder-decoder representations, where the clean target need not be a single vocabulary vector, the denoiser is often trained by regression and cross-entropy moves to the decoder. Even then, predicting the noise-free representations instead of noise or velocity can still help, especially when the denoiser shares parameters with the decoder<cite data-keys="hu2026elf">[<a href="#ref-hu2026elf">34</a>]</cite>.</p>
+
+        <p>We have now seen that a vocabulary-based representation lets us train the denoiser as a classifier over clean tokens. Next, we show that it also shapes how information is destroyed and recovered along the trajectory.</p>
+      </section>
+
+      <section id="schedule" aria-labelledby="h-schedule">
+        <h3 id="h-schedule"><span class="sec-num">3</span>No token is “coarse” or “fine”</h3>
+
+        <p>In image diffusion, fine textures tend to disappear at lower noise levels than global layout, so different noise levels reveal different scales of structure. This behavior is related to the power-law spectrum of natural images<cite data-keys="dieleman2024spectral">[<a href="#ref-dieleman2024spectral">42</a>]</cite>. Language also has structure at multiple scales, from syntax to semantics, but an individual categorical token has no canonical coarse-to-fine geometry. How its information disappears under Gaussian noise therefore depends crucially on the chosen representation.</p>
+
+        <p>This is clearest with one-hot vectors. Given $\boldsymbol{x}_t = (1-t)\,\boldsymbol{x}_0 + t\,\boldsymbol{e}_k$ with noise $\boldsymbol{x}_0 \sim \mathcal{N}(0, \sigma^2 I)$, the true token $k$ can be recovered by argmax from $\boldsymbol{x}_t$ with probability</p>
+
+        $$\mathbb{P}\big(\operatorname*{arg\,max}_j\, x_t^j = k\big) = \int \varphi(z)\, \Phi(z + a)^{V-1}\, \mathrm{d}z, \qquad a = \frac{t}{(1-t)\,\sigma},$$
+
+        <p>where $\varphi$ and $\Phi$ are the probability density function and cumulative distribution function of a standard normal, respectively. The signal coordinate competes against the largest of $V-1$ noise coordinates, which concentrates near $\sqrt{2 \ln V}$. As $a$ crosses this threshold, the probability of recovering the token increases sharply<cite data-keys="lee2026flow,pynadath2025candi">[<a href="#ref-lee2026flow">17</a>, <a href="#ref-pynadath2025candi">43</a>]</cite>. For large $V$, the transition becomes narrow relative to its location in signal-to-noise ratio. This motivates concentrating training and sampling around informative noise levels, using schedules that are either hand-tuned<cite data-keys="lee2026flow,potaptchik2026discrete">[<a href="#ref-lee2026flow">17</a>, <a href="#ref-potaptchik2026discrete">18</a>]</cite> or adapted online from training losses<cite data-keys="dieleman2022continuous,chen2026langflow,gulrajani2023likelihood">[<a href="#ref-dieleman2022continuous">14</a>, <a href="#ref-chen2026langflow">29</a>, <a href="#ref-gulrajani2023likelihood">30</a>]</cite>, rather than allocating training examples and sampling steps uniformly in interpolation time (<a class="fig-ref" href="#fig-cliff">Figure 4</a>).</p>
+
+        <figure id="fig-cliff" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/token-cliff.html?rev=20261208d" title="Interactive figure: decoding accuracy of a noised one-hot token during sampling, under a linear noise schedule or one adapted to the vocabulary size" height="449" loading="lazy"></iframe>
+          <figcaption><strong>Decoding a one-hot token during sampling.</strong> Under a linear noise schedule, the token is decided within a few steps. A schedule adapted to the vocabulary size spreads it evenly across the steps.</figcaption>
+        </figure>
+
+        <p>Although this sharp transition might look specific to one-hot vectors, similar behavior has been observed in learned vocabulary embeddings encouraged to separate by normalization and cross-entropy<cite data-keys="davis2026design">[<a href="#ref-davis2026design">44</a>]</cite>, suggesting that learning a representation alone may not eliminate the information cliff.</p>
+      </section>
+
+      <section id="order" aria-labelledby="h-order">
+        <h3 id="h-order"><span class="sec-num">4</span>Denoising tokens at different speeds</h3>
+
+        <p>In an image model, sharing a single noise level across all pixels is a common and effective default. When image models do generate components asynchronously, they typically apply it at the representation level, for instance, co-denoising semantic latents and pixel textures at different speeds<cite data-keys="baade2026latent,qian2026learning">[<a href="#ref-baade2026latent">45</a>, <a href="#ref-qian2026learning">46</a>]</cite>. For text, in contrast, asynchronous generation plays a much larger role and operates at finer granularity, the token level, where the difficulty or informativeness of predicting a position depends heavily on which other tokens are already resolved. For instance, a closing bracket is far easier to predict once its opening bracket is fixed, and a final answer can become easier to predict once the relevant reasoning is available.</p>
+
+        <p>If tokens depend asymmetrically on each other, why denoise them all at the same pace? We can extend the interpolant directly by giving each token position its own time variable:</p>
+
+        $$\boldsymbol{x}^\ell_{\boldsymbol{\tau}} = (1-\tau^\ell)\,\boldsymbol{x}_0^\ell + \tau^\ell\,\boldsymbol{x}_1^\ell, \qquad \boldsymbol{\tau} \in [0,1]^L,$$
+
+        <p>where $\tau^\ell = 1$ represents a clean token<cite data-keys="wu2023ar,chen2024diffusion">[<a href="#ref-wu2023ar">47</a>, <a href="#ref-chen2024diffusion">48</a>]</cite>. During sampling, we can follow a vector-valued schedule $\boldsymbol{\tau}(t)$ that moves all $L$ time coordinates from zero to one along a chosen path in $[0,1]^L$, encoding a generation order directly into the flow. The standard shared time is the diagonal path where all positions move in sync. Left-to-right generation corresponds to advancing one position at a time, while blockwise generation lies between these two extremes.</p>
+
+        <p>With exact conditional denoisers and exact integration of the corresponding probability flow, different fixed, admissible paths recover the same target joint distribution. For a finite neural network, however, generation order matters because some denoising subproblems are much harder to learn than others. Resolving easier tokens first simplifies the remaining predictions and improves sample quality, which is well known in masked diffusion<cite data-keys="papadopoulos2024arrows,kim2025train">[<a href="#ref-papadopoulos2024arrows">49</a>, <a href="#ref-kim2025train">50</a>]</cite>. <a class="fig-ref" href="#fig-clocks">Figure 5</a> illustrates this with a rhyming couplet: resolving the rhyme word first provides a useful constraint on the rest of the line.</p>
+
+        <figure id="fig-clocks" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/clocks.html?rev=20261208o" title="Interactive figure: sampling the second line of a rhyming couplet with a shared time, or with the rhyme word decided first or last" height="379" loading="lazy"></iframe>
+          <figcaption><strong>Generation order on a rhyming couplet.</strong> With three network calls, deciding the rhyme word first always yields a valid line, while deciding it last often does not. Example adapted from<cite data-keys="lee2026asynchronous">[<a href="#ref-lee2026asynchronous">51</a>]</cite>.</figcaption>
+        </figure>
+
+        <p>Since each position carries its own continuous time, its representation can remain open to revision until the sampler commits it to a clean token. Existing methods choose this schedule either in advance or dynamically during sampling. Fixed schedules prescribe a predetermined order, such as left to right or block by block<cite data-keys="han2023ssd,wu2023ar,schiff2026clock,chavan2026large,yang2026large">[<a href="#ref-han2023ssd">20</a>, <a href="#ref-wu2023ar">47</a>, <a href="#ref-schiff2026clock">52</a>, <a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>]</cite>. State-adaptive schedules let the model decide during generation, either by adjusting each position’s continuous time based on confidence or entropy<cite data-keys="lee2026asynchronous,bansal2026token,rekesh2026inverseconfidence">[<a href="#ref-lee2026asynchronous">51</a>, <a href="#ref-bansal2026token">55</a>, <a href="#ref-rekesh2026inverseconfidence">56</a>]</cite>, or by progressively committing confident tokens into clean context while continuing to denoise or renoise the rest<cite data-keys="agarwal2026posterior,tang2026discrete,azangulov2026masked">[<a href="#ref-agarwal2026posterior">57</a>, <a href="#ref-tang2026discrete">58</a>, <a href="#ref-azangulov2026masked">59</a>]</cite>. Compressing these models into few-step generators has an intriguing implication: the distilled model would internalize the generation order of the asynchronous schedule directly into its hidden computations<cite data-keys="lee2026asynchronous,bansal2026token">[<a href="#ref-lee2026asynchronous">51</a>, <a href="#ref-bansal2026token">55</a>]</cite>.</p>
+
+        <p>While blockwise schedules have already been scaled to multi-billion-parameter models<cite data-keys="chavan2026large,yang2026large">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>]</cite>, dynamic and arbitrary-order continuous schedules have so far been tested mostly on smaller benchmarks<cite data-keys="lee2026asynchronous,bansal2026token,rekesh2026inverseconfidence,agarwal2026posterior,tang2026discrete,azangulov2026masked">[<a href="#ref-lee2026asynchronous">51</a>, <a href="#ref-bansal2026token">55</a>, <a href="#ref-rekesh2026inverseconfidence">56</a>, <a href="#ref-agarwal2026posterior">57</a>, <a href="#ref-tang2026discrete">58</a>, <a href="#ref-azangulov2026masked">59</a>]</cite>, and most adaptive methods still rely on hand-crafted heuristics such as confidence or entropy. Whether the asynchronous schedule itself can be learned to discover generation orders that improve on hand-designed schedules remains an open question.</p>
+
+        <p>Asynchronous generation is one way to make iterative prediction easier in continuous language modeling. Now we explore another way to let the model refine its own previous predictions.</p>
+      </section>
+
+      <section id="self-conditioning" aria-labelledby="h-self-conditioning">
+        <h3 id="h-self-conditioning"><span class="sec-num">5</span>Recycling and looping</h3>
+
+        <p>In image diffusion, recycling denoising predictions or hidden states across iterations has recently become an active area of research<cite data-keys="ahn2026correction,lin2026fewstep,chng2026looped,paul2026elt">[<a href="#ref-ahn2026correction">60</a>, <a href="#ref-lin2026fewstep">61</a>, <a href="#ref-chng2026looped">62</a>, <a href="#ref-paul2026elt">63</a>]</cite>, largely aimed at parameter efficiency, mitigating exposure bias, or reducing reliance on fixed noise schedules. In continuous language models, reusing the prediction from the previous step is already standard practice in the form of <strong>self-conditioning</strong>, where it produces large, reliable gains<cite data-keys="yang2026continuous">[<a href="#ref-yang2026continuous">64</a>]</cite>.</p>
+
+        <p>Self-conditioning passes the previous step’s denoising estimate into the network as a second input<cite data-keys="dieleman2022continuous,chen2022analog,strudel2022self">[<a href="#ref-dieleman2022continuous">14</a>, <a href="#ref-chen2022analog">25</a>, <a href="#ref-strudel2022self">27</a>]</cite>. During training, one common strategy is to supply as input, with some probability, a stop-gradient estimate from a first pass at the same noisy state:</p>
+
+        $$\hat{\boldsymbol{x}}_1 = D_t^\theta(\boldsymbol{x}_t, \boldsymbol{z}), \qquad \boldsymbol{z} = \begin{cases} \operatorname{sg}\!\big(D_t^\theta(\boldsymbol{x}_t, \varnothing)\big) &amp; \text{with probability } \tfrac12, \\ \varnothing &amp; \text{otherwise.} \end{cases}$$
+
+        <p>The network learns to predict the clean sequence both with and without its own preliminary estimate. Here, stop-gradient means that the second-pass loss does not backpropagate through the first prediction. During sampling, $\boldsymbol{z}$ is taken directly from the previous step’s denoising prediction, recycling it without increasing network evaluations.</p>
+
+        <p>Self-conditioning can further be viewed as <em>fixed-point iteration</em>. Since $\boldsymbol{z}$ is computed from $\boldsymbol{x}_t$ alone during training, it adds no new information about $\boldsymbol{x}_1$, so the Bayes-optimal target remains the ideal denoiser $D_t^\star(\boldsymbol{x}_t)$ on the training distribution of $\boldsymbol{z}$. Feeding $D_t^\star(\boldsymbol{x}_t)$ back in would ideally return $D_t^\star(\boldsymbol{x}_t)$ itself, which makes $D_t^\star(\boldsymbol{x}_t)$ a desired fixed point of the map $\boldsymbol{z} \mapsto D_t^\theta(\boldsymbol{x}_t, \boldsymbol{z})$. A finite network $D_t^\theta$ may not accurately approximate $D_t^\star(\boldsymbol{x}_t)$ in a single forward pass, so feeding its estimate back in can be viewed as an iteration intended to improve that approximation<cite data-keys="gulrajani2023likelihood,yoo2026self">[<a href="#ref-gulrajani2023likelihood">30</a>, <a href="#ref-yoo2026self">65</a>]</cite>:</p>
+
+        $$\boldsymbol{z}^{(i+1)} = D_t^\theta\big(\boldsymbol{x}_t, \boldsymbol{z}^{(i)}\big).$$
+
+        <p>Standard self-conditioned sampling performs just one such update at each diffusion timestep, using the previous step’s estimate as a potentially better initialization (“warm-start” sampling). Notably, similar improvements have been observed without recycling across timesteps at all, by looping self-conditioning at each fixed $t$ (“cold-start” sampling, <a class="fig-ref" href="#fig-selfcond">Figure 6</a>)<cite data-keys="yoo2026self">[<a href="#ref-yoo2026self">65</a>]</cite>.</p>
+
+        <figure id="fig-selfcond" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/self-conditioning.html?rev=20261208f" title="Figure: standard sampling, self-conditioning across steps, and fixed-point iteration within each step" height="434" loading="lazy"></iframe>
+          <figcaption><strong>Self-conditioned sampling.</strong> Self-conditioned training allows improved sampling by recycling the denoising estimate across diffusion timesteps (warm start) or by looping the denoiser at each $t$ (cold start).</figcaption>
+        </figure>
+
+        <p>Compressing the loop into a single forward pass can yield a model without self-conditioning that approaches the self-conditioned model’s quality. This becomes especially useful for one- and few-step generation in <a href="#few-step">Section 6</a><cite data-keys="yoo2026self">[<a href="#ref-yoo2026self">65</a>]</cite>.</p>
+
+        <p>Another view treats self-conditioning as correcting a train–inference mismatch (a.k.a. exposure bias). During training, $\boldsymbol{x}_t$ is always a noisy version of a single clean token, whereas during inference, $\boldsymbol{x}_t$ is built from the model’s own predictions, which blend multiple candidate tokens together. Self-conditioning exposes the model to those mixed states during training. Consistent with this view, training directly on mixtures of tokens can recover much of the same gain without a second forward pass<cite data-keys="davis2026design">[<a href="#ref-davis2026design">44</a>]</cite>.</p>
+
+        <p>Self-conditioning can also serve as a guidance signal<cite data-keys="hu2026elf">[<a href="#ref-hu2026elf">34</a>]</cite>. The network is trained both with and without $\boldsymbol{z}$, so we can perform weak-to-strong guidance like in classifier-free guidance<cite data-keys="ho2022classifier">[<a href="#ref-ho2022classifier">71</a>]</cite> and autoguidance<cite data-keys="karras2024guiding">[<a href="#ref-karras2024guiding">72</a>]</cite> in image diffusion (<a href="#guidance">Section 7</a>):</p>
+
+        $$D_t^{\mathrm{g}}(\boldsymbol{x}_t, \boldsymbol{z}) = D_t^\theta(\boldsymbol{x}_t, \varnothing) + \omega\,\big[D_t^\theta(\boldsymbol{x}_t, \boldsymbol{z}) - D_t^\theta(\boldsymbol{x}_t, \varnothing)\big],$$
+
+        <p>Here $\omega$ controls the guidance strength. The weak prediction is $D_t^\theta(\boldsymbol{x}_t, \varnothing)$ and the strong prediction is $D_t^\theta(\boldsymbol{x}_t, \boldsymbol{z})$. The resulting guided prediction is $D_t^{\mathrm{g}}(\boldsymbol{x}_t, \boldsymbol{z})$.</p>
+
+        <p>Self-conditioning is simple and effective, and its benefits hold up in large-scale continuous language models<cite data-keys="chavan2026large,yang2026large">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>]</cite>. However, even with productive efforts to understand its underlying mechanisms, why it seems to yield much larger gains on text compared to other domains remains an open question.</p>
+      </section>
+
+      <section id="few-step" aria-labelledby="h-few-step">
+        <h3 id="h-few-step"><span class="sec-num">6</span>Compressing the flow into few-step generators</h3>
+
+        <p>Parallel language models only pay off in latency if generation can be reduced to few steps rather than dozens at matched quality. This is challenging to achieve by naively taking larger Euler steps: the instantaneous denoiser $D_s(\boldsymbol{x}_s)$ averages over many plausible sequences by definition, so taking straight steps toward it produces an incoherent mean (<a class="fig-ref" href="#fig-flowmap">Figure 7</a>). However, given that continuous flows trace a deterministic ODE, we can learn a direct jump across any time interval along the ODE using the flow map framework from image diffusion<cite data-keys="boffi2025build,boffi2024flow">[<a href="#ref-boffi2025build">15</a>, <a href="#ref-boffi2024flow">66</a>]</cite>.</p>
+
+        <figure id="fig-flowmap" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/flow-map.html?rev=20261208e" title="Interactive figure: Euler steps and flow-map jumps on a two-token language at the same number of network calls" height="467" loading="lazy"></iframe>
+          <figcaption><strong>One-step generation.</strong> The x- and y-axes are the first and second tokens. A single Euler step sends every sample to the same blend, while the flow map produces the correct distribution.</figcaption>
+        </figure>
+
+        <p>A flow map $X_{s,t}(\boldsymbol{x}_s)$ transports a state from time $s$ directly to its ODE position at time $t$, and can be trained via three equivalent distillation conditions<cite data-keys="boffi2025build">[<a href="#ref-boffi2025build">15</a>]</cite>: Eulerian (enforcing a partial differential equation (PDE) in $s$ and $\boldsymbol{x}_s$)<cite data-keys="geng2025mean">[<a href="#ref-geng2025mean">67</a>]</cite>, Lagrangian (matching the time derivative in $t$)<cite data-keys="boffi2024flow">[<a href="#ref-boffi2024flow">66</a>]</cite>, or semigroup (composing finite jumps, $X_{u,t} \circ X_{s,u} = X_{s,t}$)<cite data-keys="frans2025one">[<a href="#ref-frans2025one">68</a>]</cite>. On images, these objectives regress velocities or states under squared error, with Eulerian methods currently performing best empirically<cite data-keys="geng2025mean,geng2026improved">[<a href="#ref-geng2025mean">67</a>, <a href="#ref-geng2026improved">69</a>]</cite>. On categorical text, semigroup distillation is used more widely<cite data-keys="lee2026flow,chavan2026large">[<a href="#ref-lee2026flow">17</a>, <a href="#ref-chavan2026large">53</a>]</cite>, where we preserve the classification advantages from <a href="#target">Section 2</a> by expressing the flow map through a two-time denoiser $\delta_{s,t}$ (with $\delta_{s,s} = D_s$)<cite data-keys="roos2026categorical,lee2026flow,potaptchik2026discrete">[<a href="#ref-roos2026categorical">16</a>, <a href="#ref-lee2026flow">17</a>, <a href="#ref-potaptchik2026discrete">18</a>]</cite>:</p>
+
+        $$X_{s,t}(\boldsymbol{x}) = \frac{1-t}{1-s}\,\boldsymbol{x} + \frac{t-s}{1-s}\,\delta_{s,t}(\boldsymbol{x}), \qquad \delta_{s,t}(\boldsymbol{x}) = \int_s^t w_{s,t}(u)\, D_u\big(X_{s,u}(\boldsymbol{x})\big)\,\mathrm{d}u.$$
+
+        <p>The weights $w_{s,t}(u)$ are positive and integrate to one, so $\delta_{s,t}(\boldsymbol{x})$ averages the instantaneous denoiser along the trajectory from $s$ to $t$ and stays on the probability simplex $\Delta^{V-1}$ for one-hot data, and the same can be shown for any vocabulary embeddings<cite data-keys="chavan2026large">[<a href="#ref-chavan2026large">53</a>]</cite>. Under the semigroup condition, each long jump is supervised against a convex mixture of two shorter ones,</p>
+
+        $$\bar\delta_{s,t} = \gamma\,\delta_{s,u}(\boldsymbol{x}_s) + (1-\gamma)\,\delta_{u,t}\big(X_{s,u}(\boldsymbol{x}_s)\big), \qquad \gamma = \frac{(1-t)(u-s)}{(1-u)(t-s)} \in [0,1],$$
+
+        <p>which also remains on $\Delta^{V-1}$. Both diagonal denoising ($s=t$) and long-jump distillation ($s&lt;u&lt;t$) can therefore train directly with cross entropy (<a href="#target">Section 2</a>)<cite data-keys="lee2026flow">[<a href="#ref-lee2026flow">17</a>]</cite>. In practice, distilling a strong self-conditioned flow also requires removing cross-step feedback first, for example, by compressing the cold-start loop of <a href="#self-conditioning">Section 5</a> into a single forward pass<cite data-keys="yoo2026self">[<a href="#ref-yoo2026self">65</a>]</cite>.</p>
+
+        <p>On standard benchmarks, few-step language models based on flow maps outperform competing methods such as discrete diffusion as the step budget shrinks<cite data-keys="lee2026flow,potaptchik2026discrete,tang2026discrete">[<a href="#ref-lee2026flow">17</a>, <a href="#ref-potaptchik2026discrete">18</a>, <a href="#ref-tang2026discrete">58</a>]</cite>, and they have been scaled to multi-billion parameters<cite data-keys="chavan2026large,yang2026large,davis2026scaling">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>, <a href="#ref-davis2026scaling">70</a>]</cite>. Despite these advancements, <a class="fig-ref" href="#fig-onestep">Figure 8</a> shows that there’s still a lot of work left to do. Starting from the same initial noise $\boldsymbol{x}_0$, an image flow map such as a shortcut model<cite data-keys="frans2025one">[<a href="#ref-frans2025one">68</a>]</cite> produces a one-step sample that closely mirrors the many-step ODE output in layout and subject, differing mainly in fine detail. For a text flow map on OpenWebText<cite data-keys="lee2026flow">[<a href="#ref-lee2026flow">17</a>]</cite>, one-step and many-step outputs from the same noise still exhibit nontrivial differences (highlighted in <mark class="sample-highlight">blue</mark>).</p>
+
+        <figure id="fig-onestep" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/one-step.html?rev=20261208b" title="Figure: samples from the same noise at different numbers of steps, for an image flow map (shortcut model on ImageNet) and a flow map language model trained on OpenWebText" height="711" loading="lazy"></iframe>
+          <figcaption><strong>A comparison of flow maps for images and text.</strong> Both models are trained with the semigroup condition. Images are from<cite data-keys="frans2025one">[<a href="#ref-frans2025one">68</a>]</cite> and text from<cite data-keys="lee2026flow">[<a href="#ref-lee2026flow">17</a>]</cite>. Highlighted words mark differences between the one-step and 1,024-step text samples.</figcaption>
+        </figure>
+      </section>
+
+      <section id="guidance" aria-labelledby="h-guidance">
+        <h3 id="h-guidance"><span class="sec-num">7</span>Controlling through gradients</h3>
+
+        <p>Guidance is a key ingredient in image diffusion, allowing it to scale to high resolutions while precisely matching class labels and textual prompts. The widely successful <em>classifier-free guidance</em> extrapolates from a weak prediction $f^{\mathrm{w}}$ (e.g., an unconditional model, $f(\boldsymbol{x}, t;\varnothing)$) toward a strong prediction $f^{\mathrm{s}}$ (e.g. a conditional model on image class $c$, $f(\boldsymbol{x}, t;c)$),</p>
+
+        $$f^{\mathrm{g}}(\boldsymbol{x}, t) = f^{\mathrm{w}}(\boldsymbol{x}, t) + \omega\,\big[f^{\mathrm{s}}(\boldsymbol{x}, t) - f^{\mathrm{w}}(\boldsymbol{x}, t)\big],$$
+
+        <p>where the weak prediction drops the condition<cite data-keys="ho2022classifier">[<a href="#ref-ho2022classifier">71</a>]</cite> or comes from a weaker model<cite data-keys="karras2024guiding">[<a href="#ref-karras2024guiding">72</a>]</cite>. Since we have established a continuous approach for language, we can apply the same technique for improving the quality of generated text and controlling the generation. In text, the weaker model can either be the model’s own prediction without self-conditioning<cite data-keys="hu2026elf">[<a href="#ref-hu2026elf">34</a>]</cite> or a small head trained on an intermediate hidden state of the model<cite data-keys="dilip2026guide">[<a href="#ref-dilip2026guide">73</a>]</cite>. The other type of guidance, <em>classifier guidance</em>, operates at inference by adding the gradient of a classifier or a reward to the update<cite data-keys="dhariwal2021diffusion">[<a href="#ref-dhariwal2021diffusion">74</a>]</cite>.</p>
+
+        $$f^{\mathrm{g}}(\boldsymbol{x}, t) = f^{\mathrm{w}}(\boldsymbol{x}, t) + \omega \nabla _{\boldsymbol{x}}\log p(y\mid \boldsymbol{x}),$$
+
+        <p>Both methods steer generation toward the condition. With an unconditional base score, the corresponding tilt of the clean-data density is $p_{\omega}(\boldsymbol{x}\mid c) \propto p(\boldsymbol{x})\,p(c\mid\boldsymbol{x})^{\omega}$<cite data-keys="bradley2025classifier">[<a href="#ref-bradley2025classifier">75</a>]</cite><sup class="fn"><a href="#fn-4" id="fnref-4">2</a></sup>.</p>
+
+        <p>This reveals a clear advantage of continuous language models: by generating text in continuous space, classifier-free guidance and gradient-based guidance can be directly applied to text generation with little adaptation. In contrast, these techniques cannot be directly applied to discrete language models as the gradients are often undefined or intractable, leading to elaborate methods that engineer guidance, such as scoring finite token edits, reweighting categorical logits, or selecting and reinforcing with sampled candidates<cite data-keys="nisonoff2025unlocking,schiff2025simple,li2024svdd">[<a href="#ref-nisonoff2025unlocking">76</a>, <a href="#ref-schiff2025simple">77</a>, <a href="#ref-li2024svdd">78</a>]</cite>.</p>
+
+        <p>Just like how image rewards depend on the full image rather than individual pixels, language rewards typically depend on the full sequence context rather than individual tokens. Guidance on continuous language models acts jointly on the full sequence while preserving these global dependencies, which is difficult to achieve in discrete language models due to the factorized generation process. <a class="fig-ref" href="#fig-guidance">Figure 9</a> illustrates the failure in a toy language of two-word phrases where neither word alone predicts the reward.</p>
+
+        <figure id="fig-guidance" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/guidance.html" title="Interactive figure: reward guidance on a two-word language where sentiment depends on both words" height="611" loading="lazy"></iframe>
+          <figcaption><strong>Guidance on global rewards.</strong> In this toy example, sentiment depends on both words. Joint guidance raises the positive share to 88% at reward weight 2, while reweighting each word independently leaves it at 50%.</figcaption>
+        </figure>
+      </section>
+
+      <section id="evaluation" aria-labelledby="h-evaluation">
+        <h3 id="h-evaluation"><span class="sec-num">8</span>What counts as good text?</h3>
+
+        <p>Image models are commonly evaluated with Fréchet Inception Distance (FID)<cite data-keys="heusel2017gans">[<a href="#ref-heusel2017gans">79</a>]</cite>, a distance between generated and real images in a feature space. For text generation, there is no clear consensus on which metric best captures sample quality. One widely used metric is <em>generative perplexity (gPPL)</em>, which scores how likely generated sequences are under a reference autoregressive model, usually GPT-2 Large<cite data-keys="lou2023discrete,sahoo2024simple">[<a href="#ref-lou2023discrete">80</a>, <a href="#ref-sahoo2024simple">81</a>]</cite>,</p>
+
+        $$\mathrm{gPPL}(q) = \exp\Big(\mathbb{E}_{w \sim q}\Big[-\frac{1}{L}\sum_{\ell=1}^{L} \log p_{\mathrm{ref}}\big(w^\ell \mid w^{&lt;\ell}\big)\Big]\Big)$$
+
+        <p>It is reported together with the average unigram entropy of the samples, since repeating a single word can yield deceivingly low gPPL.</p>
+
+        <p>However, predictability under the reference model does not always mean better quality. It can also mean lower diversity, either at a token level or at a sentence or subsequence level. For context, perplexity and entropy are two terms of the per-token Kullback–Leibler (KL) divergence<cite data-keys="pynadath2026generative">[<a href="#ref-pynadath2026generative">82</a>]</cite>,</p>
+
+        $$\frac{1}{L}\,\mathrm{KL}\big(q \,\|\, p_{\mathrm{ref}}\big) = \log \mathrm{gPPL}(q) - \frac{1}{L}\,H(q),$$
+
+        <p>where $H(q)$ is the entropy of the sampler’s own distribution, for which the unigram entropy is a stand-in. A sampler can lower perplexity at the cost of token diversity by simply repeating one sentence (<a class="fig-ref" href="#fig-frontier">Figure 10</a>).</p>
+
+        <figure id="fig-frontier" class="post-figure">
+          <div class="frontier-panel">
+            <table class="scorecard" aria-labelledby="frontier-caption">
+              <thead>
+                <tr><th scope="col">Sampler</th><th scope="col">Example outputs</th><th scope="col">gPPL</th><th scope="col">Mean unigram entropy (nats)</th></tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row">Sample from the reference</th><td><mark>The dog chased the cat.</mark><br><mark class="sentence-roof">The cat climbed onto a roof.</mark><br><mark class="sentence-yard">The dog barked from the yard.</mark></td><td>1.17</td><td>1.70</td></tr>
+                <tr><th scope="row">Repeat the most likely sentence</th><td><mark>The dog chased the cat.</mark><br><mark>The dog chased the cat.</mark><br><mark>The dog chased the cat.</mark></td><td>1.12</td><td>1.56</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <figcaption id="frontier-caption"><strong>Low perplexity can hide repetition.</strong> Repeating the most likely sentence lowers both perplexity and unigram entropy.</figcaption>
+        </figure>
+
+        <p>There have been many efforts to address the limitations of evaluating continuous language models. The first is to compare frontier curves instead of isolated points. A <em>generative frontier</em> traces one method’s gPPL-entropy points across its sampling hyperparameters, such as the temperature, the number of steps and the injected noise, and methods are compared curve against curve or at matched entropy<cite data-keys="pynadath2025candi,pynadath2026generative">[<a href="#ref-pynadath2025candi">43</a>, <a href="#ref-pynadath2026generative">82</a>]</cite>.</p>
+
+        <p>However, even these frontiers have their blind spots. Samplers with no trained parameters, which favor frequent tokens and insert periodic repeats, templates or copies, can reach state-of-the-art gPPL with an entropy close to that of the data while producing incoherent text<cite data-keys="franca2026hacking">[<a href="#ref-franca2026hacking">83</a>]</cite>. A generator that repeatedly emits a single coherent sequence can produce similarly favorable scores<cite data-keys="kornhardt2026sol">[<a href="#ref-kornhardt2026sol">84</a>]</cite>.</p>
+
+        <p>This brings us back to the question FID asks for images. For text, the challenge is choosing sequence features that capture both coherence and diversity. MAUVE<cite data-keys="pillutla2021mauve">[<a href="#ref-pillutla2021mauve">85</a>]</cite>, the gradient-moment distance<cite data-keys="hoogeboom2026beyond">[<a href="#ref-hoogeboom2026beyond">86</a>]</cite>, the energy distance<cite data-keys="szekely2013energy">[<a href="#ref-szekely2013energy">87</a>]</cite> and SOL<cite data-keys="kornhardt2026sol">[<a href="#ref-kornhardt2026sol">84</a>]</cite> compare generated and real text through features of the whole sequence, usually taken from a reference model, and experiments show that several such metrics penalize parameter-free samplers<cite data-keys="franca2026hacking">[<a href="#ref-franca2026hacking">83</a>]</cite>. The third approach is to evaluate the performance of text-based generators on downstream tasks, such as generated programs that are executed like in TinyGSM<cite data-keys="liu2023tinygsm,kim2026stop">[<a href="#ref-liu2023tinygsm">88</a>, <a href="#ref-kim2026stop">89</a>]</cite> or puzzles with globally consistent solutions like Sudoku.</p>
+
+        <p>An open direction is to develop a standard set of metrics that detect failures of coherence and diversity. Across sampling settings, these metrics should rank models in ways that agree with human judgments and reflect performance on downstream tasks.</p>
+      </section>
+
+      <!-- ============================== Part III ============================== -->
+      <header class="part" id="part-3">
+        <p class="part-label">Part III</p>
+        <h2 id="h-open-problems">Open problems</h2>
+      </header>
+
+      <section class="part-body" id="open-problems" aria-labelledby="h-open-problems">
+        <p><strong>Scale.</strong> Most continuous language models trained from scratch are at or below about 3B parameters<cite data-keys="guo2026continuous,yang2026continuous,davis2026scaling,draxler2026parallel2">[<a href="#ref-guo2026continuous">36</a>, <a href="#ref-yang2026continuous">64</a>, <a href="#ref-davis2026scaling">70</a>, <a href="#ref-draxler2026parallel2">90</a>]</cite>. FLUNG reaches 8B on roughly 1T text tokens<cite data-keys="abdessaied2026towards">[<a href="#ref-abdessaied2026towards">91</a>]</cite>, and the Large Concept Model (LCM) scales to 7B in a sentence-embedding space<cite data-keys="barrault2024large">[<a href="#ref-barrault2024large">92</a>]</cite>. The models near 10B were adapted from pretrained autoregressive or masked models, most of them with a small fraction of the training tokens<cite data-keys="chavan2026large,yang2026large,tae2025tess2,han2024david,yu2026dsl,jia2026llaco">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>, <a href="#ref-tae2025tess2">93</a>, <a href="#ref-han2024david">94</a>, <a href="#ref-yu2026dsl">95</a>, <a href="#ref-jia2026llaco">96</a>]</cite> (<a class="fig-ref" href="#fig-scale">Figure 11</a>). Plaid, an early continuous language model, needed about $64\times$ as much training compute as its autoregressive baseline to match its likelihood<cite data-keys="gulrajani2023likelihood">[<a href="#ref-gulrajani2023likelihood">30</a>]</cite>, which gave continuous language models a reputation for being difficult to scale. With an updated architecture and self-conditioning, RePlaid narrows the training-compute gap with autoregressive models to about $20\times$ and finds the same scaling rate as discrete diffusion<cite data-keys="yang2026continuous">[<a href="#ref-yang2026continuous">64</a>]</cite>. Beyond the compute range of RePlaid, there is no controlled comparison where the data, initialization and objective are kept fixed.</p>
+
+        <figure id="fig-scale" class="post-figure post-figure-embed">
+          <iframe class="fig-embed" src="figures/scale-map.html" title="Interactive figure: parameters and training tokens of large continuous language models, trained from scratch or adapted" height="630" loading="lazy"></iframe>
+          <figcaption><strong>Current status of scaling.</strong> Models trained from scratch mostly sit near 1–3B parameters, with FLUNG at 8B<cite data-keys="abdessaied2026towards">[<a href="#ref-abdessaied2026towards">91</a>]</cite>. Adapted models reach 13B, but their token counts exclude pretraining.</figcaption>
+        </figure>
+
+        <p><strong>Vocabulary size.</strong> One-hot flows carry a state of $L \times V$ numbers and layers that are $V$ wide, which already calls for memory-efficient losses at 1.7B parameters<cite data-keys="davis2026scaling">[<a href="#ref-davis2026scaling">70</a>]</cite>. Bits and digits shrink the state<cite data-keys="batzolis2026cobit,jo2026continuous">[<a href="#ref-batzolis2026cobit">26</a>, <a href="#ref-jo2026continuous">97</a>]</cite>, and so do embeddings, but embeddings bring back the decoding error of <a href="#representation">Section 1</a>, where a small error in a generated vector can change the token<cite data-keys="du2026continuous">[<a href="#ref-du2026continuous">38</a>]</cite>.</p>
+
+        <p><strong>Variable length and prompting.</strong> Most models generate a fixed number of positions. Length is handled by padding, by predicting it in advance, or by inserting positions during generation<cite data-keys="mahabadi2024tess,gao2022empowering,tang2026expanding">[<a href="#ref-mahabadi2024tess">21</a>, <a href="#ref-gao2022empowering">28</a>, <a href="#ref-tang2026expanding">98</a>]</cite>. Prompts are another gap. Keeping a random prefix clean during training turns out to be essential for prompted completion<cite data-keys="davis2026scaling">[<a href="#ref-davis2026scaling">70</a>]</cite>, and reusing the computation for a prompt or a finished prefix across denoising steps has so far been shown only for blockwise models<cite data-keys="guo2026continuous,schiff2026clock,chavan2026large">[<a href="#ref-guo2026continuous">36</a>, <a href="#ref-schiff2026clock">52</a>, <a href="#ref-chavan2026large">53</a>]</cite>.</p>
+
+        <p><strong>Where should we use autoregression?</strong> A model can move left to right across blocks while refining all the tokens in a block together. Lafa does this in token embedding space and can also use its next-token predictor to check its own drafts<cite data-keys="chavan2026large">[<a href="#ref-chavan2026large">53</a>]</cite>. How much text should the flow try to settle at once? Larger blocks give it more room to revise related tokens together, but each draft may be harder to get right. The answer may depend on how we represent the tokens (<a href="#representation">Section 1</a>). To find out, we need to vary the representation and block size together and compare quality and latency at the same training budget.</p>
+
+        <p><strong>Post-training.</strong> Supervised fine-tuning can reuse the pretraining loss. Reinforcement learning cannot be reused as easily, because the usual methods need likelihood ratios that are cheap for autoregressive models and costly for continuous generators<cite data-keys="schulman2017proximal">[<a href="#ref-schulman2017proximal">99</a>]</cite>. The current proposals learn likelihoods alongside sampling<cite data-keys="ai2026joint,ouyang2026few">[<a href="#ref-ai2026joint">100</a>, <a href="#ref-ouyang2026few">101</a>]</cite>, use stochastic samplers with tractable transitions<cite data-keys="liu2026flow,li2026flowmap">[<a href="#ref-liu2026flow">102</a>, <a href="#ref-li2026flowmap">103</a>]</cite>, or differentiate the reward through a flow map<cite data-keys="mammadov2026wtf,han2026backpropagating">[<a href="#ref-mammadov2026wtf">104</a>, <a href="#ref-han2026backpropagating">105</a>]</cite>. Instruction tuning and instruction-following evaluations exist for a few adapted models<cite data-keys="chavan2026large,yang2026large,azangulov2026masked,tae2025tess2">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>, <a href="#ref-azangulov2026masked">59</a>, <a href="#ref-tae2025tess2">93</a>]</cite>.</p>
+
+        <p><strong>Reasoning.</strong> Flows that feed their own predictions or hidden states back recurrently outperform established recurrent reasoners on Sudoku, mazes and ARC-AGI<cite data-keys="helbling2026flow,suleymanzade2026thinking">[<a href="#ref-helbling2026flow">106</a>, <a href="#ref-suleymanzade2026thinking">107</a>]</cite>. On puzzles with several valid solutions, where deterministic reasoners lose accuracy<cite data-keys="baek2026generative">[<a href="#ref-baek2026generative">108</a>]</cite>, they gain in both correctness and coverage<cite data-keys="suleymanzade2026thinking">[<a href="#ref-suleymanzade2026thinking">107</a>]</cite>. Whether this carries over to open-ended math and code is unknown. The continuous language models evaluated there are competitive with masked diffusion and small autoregressive models<cite data-keys="chavan2026large,yang2026large,li2026elf">[<a href="#ref-chavan2026large">53</a>, <a href="#ref-yang2026large">54</a>, <a href="#ref-li2026elf">109</a>]</cite>, but the comparisons do not isolate what revision contributes.</p>
+
+        <p><strong>What should a few-step model learn from its teacher?</strong> A flow map (<a href="#few-step">Section 6</a>) learns where a long stretch of the teacher’s path would take a noisy sequence<cite data-keys="lee2026flow">[<a href="#ref-lee2026flow">17</a>]</cite>. Distribution matching asks whether, over many draws, the student produces the same mix of outputs as the teacher<cite data-keys="vankiem2026distribution">[<a href="#ref-vankiem2026distribution">110</a>]</cite>. If you only have a few calls to the model, which objective gives you text that hangs together without repeating itself? We would want to compare both with the same teacher and the same sampling budget, using measures of both coherence and diversity (<a href="#evaluation">Section 8</a>)<sup class="fn"><a href="#fn-beckmann" id="fnref-beckmann">3</a></sup>.</p>
+
+        <p>So far, most of the design choices in <a href="#part-2">Part II</a> have been studied one at a time, often at small scale. What we need now is a unified recipe that brings them together into a continuous language model we can pretrain, adapt, and run in a few steps while preserving both quality and diversity, and this remains a key direction for future work.</p>
+      </section>
+
+      <header class="part part-plain" id="outlook">
+        <h2 id="h-outlook">Outlook</h2>
+      </header>
+      <section class="part-body" aria-labelledby="h-outlook">
+        <p>Just as the mathematics of electromagnetism eventually reached beyond the mechanical intuitions that inspired it, continuous language modeling may lead us towards principles that extend beyond language itself. Having successfully transferred ideas from other modalities to language, perhaps it is now time to ask what continuous generative modeling more broadly can learn from language.</p>
+      </section>
+
+      <hr class="post-rule">
+
+      <section id="footnotes" class="post-refs" aria-labelledby="footnotes-title">
+        <h2 id="footnotes-title">Footnotes</h2>
+        <ol class="footnotes">
+          <li id="fn-history">For the history and recent revival of continuous diffusion for language, see Sander Dieleman’s <a href="https://sander.ai/2026/08/24/continuous-dlms.html">“Continuous diffusion language models”</a>. <a href="#fnref-history" class="fn-back" aria-label="Back to text">↩</a></li>
+          <li id="fn-4">Read more about guidance in Sander Dieleman’s excellent blog post <a href="https://sander.ai/2022/05/26/guidance.html">“Guidance: a cheat code for diffusion models”</a>. <a href="#fnref-4" class="fn-back" aria-label="Back to text">↩</a></li>
+          <li id="fn-beckmann">Another approach that learns a one-step language model without a teacher is described in <a href="https://sophtang.github.io/discrete-beckmann-transport/blog/">How to Train a One-Step Language Model Without a Teacher</a>. <a href="#fnref-beckmann" class="fn-back" aria-label="Back to text">↩</a></li>
+        </ol>
+      </section>
+
+      <section id="references" class="post-refs" aria-labelledby="references-title">
+        <h2 id="references-title">References</h2>
+        <!-- refs:start (generated; do not edit by hand) -->
+        <ol class="references">
+          <li id="ref-maxwell1856faraday">James Clerk Maxwell. <a href="https://collections.si.edu/search/detail/edanmdm:siris_sil_423467" target="_blank" rel="noopener">On Faraday&#39;s Lines of Force</a>. <span class="ref-venue">Transactions of the Cambridge Philosophical Society 1856.</span></li>
+          <li id="ref-maxwell1861physical">James Clerk Maxwell. <a href="https://doi.org/10.1080/14786446108643056" target="_blank" rel="noopener">On Physical Lines of Force</a>. <span class="ref-venue">Philosophical Magazine 1861.</span></li>
+          <li id="ref-einstein1905electrodynamics">Albert Einstein. <a href="https://doi.org/10.1002/andp.19053221004" target="_blank" rel="noopener">Zur Elektrodynamik bewegter Körper (On the Electrodynamics of Moving Bodies)</a>. <span class="ref-venue">Annalen der Physik 1905.</span></li>
+          <li id="ref-pope2023efficiently">Reiner Pope et al. <a href="https://arxiv.org/abs/2211.05102" target="_blank" rel="noopener">Efficiently Scaling Transformer Inference</a>. <span class="ref-venue">MLSys 2023.</span></li>
+          <li id="ref-saxena2019towards">Shreya Saxena and John P. Cunningham. <a href="https://www.sciencedirect.com/science/article/pii/S0959438818300990" target="_blank" rel="noopener">Towards the neural population doctrine</a>. <span class="ref-venue">Current Opinion in Neurobiology 2019.</span></li>
+          <li id="ref-shannon1948mathematical">Claude E. Shannon. <a href="https://doi.org/10.1002/j.1538-7305.1948.tb01338.x" target="_blank" rel="noopener">A Mathematical Theory of Communication</a>. <span class="ref-venue">Bell System Technical Journal 1948.</span></li>
+          <li id="ref-nowak1999evolution">Martin A. Nowak and David C. Krakauer. <a href="https://doi.org/10.1073/pnas.96.14.8028" target="_blank" rel="noopener">The evolution of language</a>. <span class="ref-venue">PNAS 1999.</span></li>
+          <li id="ref-fedorenko2024language">Evelina Fedorenko, Steven T. Piantadosi and Edward Gibson. <a href="https://doi.org/10.1038/s41586-024-07522-w" target="_blank" rel="noopener">Language is primarily a tool for communication rather than thought</a>. <span class="ref-venue">Nature 2024.</span></li>
+          <li id="ref-dieleman2026continuousdlms">Sander Dieleman. <a href="https://sander.ai/2026/08/24/continuous-dlms.html" target="_blank" rel="noopener">Continuous diffusion language models</a>. <span class="ref-venue">sander.ai 2026.</span></li>
+          <li id="ref-tang2026survey">Sophia Tang et al. <a href="https://www.alphaxiv.org/abs/2611.continuous-diffusion-flow-language-models" target="_blank" rel="noopener">A Survey on Continuous Diffusion and Flow Language Models</a>. <span class="ref-venue">alphaXiv 2026.</span></li>
+          <li id="ref-lipman2023flow">Yaron Lipman et al. <a href="https://arxiv.org/abs/2210.02747" target="_blank" rel="noopener">Flow Matching for Generative Modeling</a>. <span class="ref-venue">ICLR 2023.</span></li>
+          <li id="ref-liu2023flow">Xingchao Liu, Chengyue Gong and Qiang Liu. <a href="https://arxiv.org/abs/2209.03003" target="_blank" rel="noopener">Flow Straight and Fast: Learning to Generate and Transfer Data with Rectified Flow</a>. <span class="ref-venue">ICLR 2023.</span></li>
+          <li id="ref-li2022diffusion">Xiang Lisa Li et al. <a href="https://arxiv.org/abs/2205.14217" target="_blank" rel="noopener">Diffusion-lm improves controllable text generation</a>. <span class="ref-venue">NeurIPS 2022.</span></li>
+          <li id="ref-dieleman2022continuous">Sander Dieleman et al. <a href="https://arxiv.org/abs/2211.15089" target="_blank" rel="noopener">Continuous diffusion for categorical data</a>. <span class="ref-venue">arXiv 2022.</span></li>
+          <li id="ref-boffi2025build">Nicholas M Boffi, Michael S Albergo and Eric Vanden-Eijnden. <a href="https://arxiv.org/abs/2505.18825" target="_blank" rel="noopener">How to build a consistency model: Learning flow maps via self-distillation</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-roos2026categorical">Daan Roos et al. <a href="https://arxiv.org/abs/2602.12233" target="_blank" rel="noopener">Categorical flow maps</a>. <span class="ref-venue">ICML 2026.</span></li>
+          <li id="ref-lee2026flow">Chanhyuk Lee et al. <a href="https://arxiv.org/abs/2602.16813" target="_blank" rel="noopener">Flow map language models: One-step language modeling via continuous denoising</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-potaptchik2026discrete">Peter Potaptchik et al. <a href="https://arxiv.org/abs/2604.09784" target="_blank" rel="noopener">Discrete flow maps</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-eijkelboom2024variational">Floor Eijkelboom et al. <a href="https://arxiv.org/abs/2406.04843" target="_blank" rel="noopener">Variational flow matching for graph generation</a>. <span class="ref-venue">NeurIPS 2024.</span></li>
+          <li id="ref-han2023ssd">Xiaochuang Han, Sachin Kumar and Yulia Tsvetkov. <a href="https://arxiv.org/abs/2210.17432" target="_blank" rel="noopener">Ssd-lm: Semi-autoregressive simplex-based diffusion language model for text generation and modular control</a>. <span class="ref-venue">ACL 2023.</span></li>
+          <li id="ref-mahabadi2024tess">Rabeeh Karimi Mahabadi et al. <a href="https://arxiv.org/abs/2305.08379" target="_blank" rel="noopener">Tess: Text-to-text self-conditioned simplex diffusion</a>. <span class="ref-venue">EACL 2024.</span></li>
+          <li id="ref-stark2024dirichlet">Hannes Stark et al. <a href="https://arxiv.org/abs/2402.05841" target="_blank" rel="noopener">Dirichlet Flow Matching with Applications to DNA Sequence Design</a>. <span class="ref-venue">ICML 2024.</span></li>
+          <li id="ref-davis2024fisher">Oscar Davis et al. <a href="https://arxiv.org/abs/2405.14664" target="_blank" rel="noopener">Fisher Flow Matching for Generative Modeling over Discrete Data</a>. <span class="ref-venue">NeurIPS 2024.</span></li>
+          <li id="ref-deschenaux2026language">Justin Deschenaux and Caglar Gulcehre. <a href="https://arxiv.org/abs/2605.11125" target="_blank" rel="noopener">Language modeling with hyperspherical flows</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-chen2022analog">Ting Chen, Ruixiang Zhang and Geoffrey Hinton. <a href="https://arxiv.org/abs/2208.04202" target="_blank" rel="noopener">Analog bits: Generating discrete data using diffusion models with self-conditioning</a>. <span class="ref-venue">ICLR 2023.</span></li>
+          <li id="ref-batzolis2026cobit">Georgios Batzolis, Mark Girolami and Luca Ambrogioni. <a href="https://arxiv.org/abs/2605.07013" target="_blank" rel="noopener">CoBit: Language Modeling with Bitstream Diffusion</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-strudel2022self">Robin Strudel et al. <a href="https://arxiv.org/abs/2211.04236" target="_blank" rel="noopener">Self-conditioned embedding diffusion for text generation</a>. <span class="ref-venue">arXiv 2022.</span></li>
+          <li id="ref-gao2022empowering">Zhujin Gao et al. <a href="https://arxiv.org/abs/2212.09412" target="_blank" rel="noopener">Empowering Diffusion Models on the Embedding Space for Text Generation</a>. <span class="ref-venue">NAACL 2024.</span></li>
+          <li id="ref-chen2026langflow">Yuxin Chen et al. <a href="https://arxiv.org/abs/2604.11748" target="_blank" rel="noopener">LangFlow: Continuous Diffusion Rivals Discrete in Language Modeling</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-gulrajani2023likelihood">Ishaan Gulrajani and Tatsunori B Hashimoto. <a href="https://arxiv.org/abs/2305.18619" target="_blank" rel="noopener">Likelihood-Based Diffusion Language Models</a>. <span class="ref-venue">NeurIPS 2023.</span></li>
+          <li id="ref-lovelace2023latent">Justin Lovelace et al. <a href="https://arxiv.org/abs/2212.09462" target="_blank" rel="noopener">Latent diffusion for language generation</a>. <span class="ref-venue">NeurIPS 2023.</span></li>
+          <li id="ref-meshchaninov2026cosmos">Viacheslav Meshchaninov et al. <a href="https://arxiv.org/abs/2506.21170" target="_blank" rel="noopener">Cosmos: Compressed and smooth latent space for text diffusion modeling</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-shabalin2025tencdm">Alexander Shabalin et al. <a href="https://arxiv.org/abs/2402.19097" target="_blank" rel="noopener">Tencdm: Understanding the properties of the diffusion model in the space of language model encodings</a>. <span class="ref-venue">AAAI 2025.</span></li>
+          <li id="ref-hu2026elf">Keya Hu et al. <a href="https://arxiv.org/abs/2605.10938" target="_blank" rel="noopener">Elf: Embedded language flows</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-meshchaninov2026train">Viacheslav Meshchaninov et al. <a href="https://arxiv.org/abs/2605.07933" target="_blank" rel="noopener">How to train your latent diffusion language model jointly with the latent space</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-guo2026continuous">Hongcan Guo et al. <a href="https://arxiv.org/abs/2605.06548" target="_blank" rel="noopener">Continuous latent diffusion language model</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-zhang2026scaling">Zekai Zhang et al. <a href="https://arxiv.org/abs/2610.01016" target="_blank" rel="noopener">Scaling and Distilling Text Embeddings for Better Diffusibility</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-du2026continuous">Zhicheng Du and Lan Ma. <a href="https://arxiv.org/abs/2606.08810" target="_blank" rel="noopener">What Simple Readouts Miss in Continuous Language Diffusion</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-gneiting2007strictly">Tilmann Gneiting and Adrian E. Raftery. <a href="https://doi.org/10.1198/016214506000001437" target="_blank" rel="noopener">Strictly Proper Scoring Rules, Prediction, and Estimation</a>. <span class="ref-venue">Journal of the American Statistical Association 2007.</span></li>
+          <li id="ref-banerjee2005optimality">Arindam Banerjee, Xin Guo and Hui Wang. <a href="https://doi.org/10.1109/TIT.2005.850145" target="_blank" rel="noopener">On the optimality of conditional expectation as a Bregman predictor</a>. <span class="ref-venue">IEEE Transactions on Information Theory 2005.</span></li>
+          <li id="ref-golik2013cross">Pavel Golik, Patrick Doetsch and Hermann Ney. <a href="https://www.isca-archive.org/interspeech_2013/golik13_interspeech.pdf" target="_blank" rel="noopener">Cross-entropy vs. squared error training: a theoretical and experimental comparison</a>. <span class="ref-venue">Interspeech 2013.</span></li>
+          <li id="ref-dieleman2024spectral">Sander Dieleman. <a href="https://sander.ai/2024/09/02/spectral-autoregression.html" target="_blank" rel="noopener">Diffusion is spectral autoregression</a>. <span class="ref-venue">sander.ai 2024.</span></li>
+          <li id="ref-pynadath2025candi">Patrick Pynadath, Jiaxin Shi and Ruqi Zhang. <a href="https://arxiv.org/abs/2510.22510" target="_blank" rel="noopener">CANDI: Hybrid Discrete-Continuous Diffusion Models</a>. <span class="ref-venue">ICML 2026.</span></li>
+          <li id="ref-davis2026design">Oscar Davis et al. <a href="https://arxiv.org/abs/2610.13834" target="_blank" rel="noopener">On the Design Space of Continuous Diffusion Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-baade2026latent">Alan Baade et al. <a href="https://arxiv.org/abs/2602.11401" target="_blank" rel="noopener">Latent Forcing: Reordering the Diffusion Trajectory for Pixel-Space Image Generation</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-qian2026learning">Bingshuo Qian and Xiang Cheng. <a href="https://arxiv.org/abs/2606.19662" target="_blank" rel="noopener">Learning When to Denoise: Asynchronous Schedules for Faster Multi-Representation Diffusion Training</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-wu2023ar">Tong Wu et al. <a href="https://arxiv.org/abs/2305.09515" target="_blank" rel="noopener">AR-diffusion: Auto-regressive diffusion model for text generation</a>. <span class="ref-venue">NeurIPS 2023.</span></li>
+          <li id="ref-chen2024diffusion">Boyuan Chen et al. <a href="https://arxiv.org/abs/2407.01392" target="_blank" rel="noopener">Diffusion forcing: Next-token prediction meets full-sequence diffusion</a>. <span class="ref-venue">NeurIPS 2024.</span></li>
+          <li id="ref-papadopoulos2024arrows">Vassilis Papadopoulos, Jérémie Wenger and Clément Hongler. <a href="https://proceedings.mlr.press/v235/papadopoulos24a.html" target="_blank" rel="noopener">Arrows of time for large language models</a>. <span class="ref-venue">ICML 2024.</span></li>
+          <li id="ref-kim2025train">Jaeyeon Kim et al. <a href="https://proceedings.mlr.press/v267/kim25ah.html" target="_blank" rel="noopener">Train for the worst, plan for the best: Understanding token ordering in masked diffusions</a>. <span class="ref-venue">ICML 2025.</span></li>
+          <li id="ref-lee2026asynchronous">Chanhyuk Lee et al. <a href="https://arxiv.org/abs/2610.42018" target="_blank" rel="noopener">Asynchronous Flow Map Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-schiff2026clock">Yair Schiff et al. <a href="https://arxiv.org/abs/2610.00894" target="_blank" rel="noopener">Clock Diffusion: Efficient Semi-Autoregressive Continuous Diffusion Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-chavan2026large">Arnav Chavan et al. <a href="https://arxiv.org/abs/2610.28559" target="_blank" rel="noopener">Large Flow Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-yang2026large">Zhihan Yang et al. <a href="https://arxiv.org/abs/2610.02665" target="_blank" rel="noopener">Large Language Continuous Diffusion Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-bansal2026token">Parikshit Bansal and Sujay Sanghavi. <a href="https://arxiv.org/abs/2607.14106" target="_blank" rel="noopener">Token Time Continuous Diffusion for Language Modeling</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-rekesh2026inverseconfidence">Andrei Rekesh, Jarrid Rector-Brooks and Cheng-Hao Liu. <a href="https://openreview.net/pdf?id=TzA1wJpzHB" target="_blank" rel="noopener">Inverse-Confidence Sampling for Continuous Diffusion Language Models</a>. <span class="ref-venue">ICML Workshop 2026.</span></li>
+          <li id="ref-agarwal2026posterior">Manan Agarwal et al. <a href="https://arxiv.org/abs/2606.24773" target="_blank" rel="noopener">Posterior Refinement: Few-Step Language Generation via Any-Order Flow Maps</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-tang2026discrete">Sophia Tang and Shiyi Wang. <a href="https://arxiv.org/abs/2609.15903" target="_blank" rel="noopener">Discrete Beckmann Transport Models for One-Step Language Modeling and Reasoning</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-azangulov2026masked">Iskander Azangulov et al. <a href="https://arxiv.org/abs/2606.27617" target="_blank" rel="noopener">Masked Language Flow Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-ahn2026correction">Donghoon Ahn et al. <a href="https://arxiv.org/abs/2610.14136" target="_blank" rel="noopener">Correction Training for Diffusion Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-lin2026fewstep">Shanchuan Lin et al. <a href="https://arxiv.org/abs/2610.12102" target="_blank" rel="noopener">Few-Step Generation via Data-Space Iteration</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-chng2026looped">Yong Xien Chng et al. <a href="https://arxiv.org/abs/2609.40305" target="_blank" rel="noopener">Looped Diffusion Transformer</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-paul2026elt">Sahil Goyal et al. <a href="https://arxiv.org/abs/2604.09168" target="_blank" rel="noopener">ELT: Elastic Looped Transformers for Visual Generation</a>. <span class="ref-venue">ECCV 2026.</span></li>
+          <li id="ref-yang2026continuous">Zhihan Yang et al. <a href="https://arxiv.org/abs/2605.18530" target="_blank" rel="noopener">Continuous diffusion scales competitively with discrete diffusion for language</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-yoo2026self">Jaehoon Yoo et al. <a href="https://arxiv.org/abs/2607.00714" target="_blank" rel="noopener">Self-conditioned Flow Map Language Models via Fixed-point Flows</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-boffi2024flow">Nicholas M Boffi, Michael S Albergo and Eric Vanden-Eijnden. <a href="https://arxiv.org/abs/2406.07507" target="_blank" rel="noopener">Flow map matching with stochastic interpolants: A mathematical framework for consistency models</a>. <span class="ref-venue">TMLR 2025.</span></li>
+          <li id="ref-geng2025mean">Zhengyang Geng et al. <a href="https://arxiv.org/abs/2505.13447" target="_blank" rel="noopener">Mean Flows for One-step Generative Modeling</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-frans2025one">Kevin Frans et al. <a href="https://arxiv.org/abs/2410.12557" target="_blank" rel="noopener">One Step Diffusion via Shortcut Models</a>. <span class="ref-venue">ICLR 2025.</span></li>
+          <li id="ref-geng2026improved">Zhengyang Geng et al. <a href="https://arxiv.org/abs/2512.02012" target="_blank" rel="noopener">Improved mean flows: On the challenges of fastforward generative models</a>. <span class="ref-venue">CVPR 2026.</span></li>
+          <li id="ref-davis2026scaling">Oscar Davis et al. <a href="https://arxiv.org/abs/2605.07820" target="_blank" rel="noopener">Scaling Categorical Flow Maps</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-ho2022classifier">Jonathan Ho and Tim Salimans. <a href="https://arxiv.org/abs/2207.12598" target="_blank" rel="noopener">Classifier-free diffusion guidance</a>. <span class="ref-venue">arXiv 2022.</span></li>
+          <li id="ref-karras2024guiding">Tero Karras et al. <a href="https://arxiv.org/abs/2406.02507" target="_blank" rel="noopener">Guiding a diffusion model with a bad version of itself</a>. <span class="ref-venue">NeurIPS 2024.</span></li>
+          <li id="ref-dilip2026guide">Rohit Dilip et al. <a href="https://arxiv.org/abs/2609.19356" target="_blank" rel="noopener">How to Guide Your Language Flow</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-dhariwal2021diffusion">Prafulla Dhariwal and Alex Nichol <a href="https://arxiv.org/abs/2105.05233" target="_blank" rel="noopener">Diffusion Models Beat GANs on Image Synthesis</a>. <span class="ref-venue">NeurIPS 2021.</span></li>
+          <li id="ref-bradley2025classifier">Arwen Bradley and Preetum Nakkiran <a href="https://arxiv.org/abs/2408.09000" target="_blank" rel="noopener">Classifier-Free Guidance is a Predictor-Corrector</a>. <span class="ref-venue">arXiv 2024.</span></li>
+          <li id="ref-nisonoff2025unlocking">Hunter Nisonoff et al. <a href="https://arxiv.org/abs/2406.01572" target="_blank" rel="noopener">Unlocking guidance for discrete state-space diffusion and flow models</a>. <span class="ref-venue">ICLR 2025.</span></li>
+          <li id="ref-schiff2025simple">Yair Schiff et al. <a href="https://arxiv.org/abs/2412.10193" target="_blank" rel="noopener">Simple Guidance Mechanisms for Discrete Diffusion Models</a>. <span class="ref-venue">ICLR 2025.</span></li>
+          <li id="ref-li2024svdd">Xiner Li et al. <a href="https://papers.nips.cc/paper_files/paper/2025/hash/899af0d66d8850318a20781484416152-Abstract-Conference.html" target="_blank" rel="noopener">Derivative-Free Guidance in Continuous and Discrete Diffusion Models with Soft Value-Based Decoding</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-heusel2017gans">Martin Heusel et al. <a href="https://proceedings.neurips.cc/paper/2017/hash/8a1d694707eb0fefe65871369074926d-Abstract.html" target="_blank" rel="noopener">GANs Trained by a Two Time-Scale Update Rule Converge to a Local Nash Equilibrium</a>. <span class="ref-venue">NeurIPS 2017.</span></li>
+          <li id="ref-lou2023discrete">Aaron Lou, Chenlin Meng and Stefano Ermon. <a href="https://proceedings.mlr.press/v235/lou24a.html" target="_blank" rel="noopener">Discrete diffusion modeling by estimating the ratios of the data distribution</a>. <span class="ref-venue">ICML 2024.</span></li>
+          <li id="ref-sahoo2024simple">Subham Sekhar Sahoo et al. <a href="https://arxiv.org/abs/2406.07524" target="_blank" rel="noopener">Simple and effective masked diffusion language models</a>. <span class="ref-venue">NeurIPS 2024.</span></li>
+          <li id="ref-pynadath2026generative">Patrick Pynadath, Jiaxin Shi and Ruqi Zhang. <a href="https://arxiv.org/abs/2604.02718" target="_blank" rel="noopener">Generative frontiers: Why evaluation matters for diffusion language models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-franca2026hacking">Antonio Franca and Alexander Tong. <a href="https://arxiv.org/abs/2606.08417" target="_blank" rel="noopener">Hacking Generative Perplexity: Why Unconditional Text Evaluation Needs New Metrics</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-kornhardt2026sol">Gregor Kornhardt et al. <a href="https://arxiv.org/abs/2610.06513" target="_blank" rel="noopener">SOL: Measuring Gaps between Text Distributions by Double Sliced Wasserstein Metrics</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-pillutla2021mauve">Krishna Pillutla et al. <a href="https://proceedings.neurips.cc/paper/2021/hash/260c2432a0eecc28ce03c10dadc078a4-Abstract.html" target="_blank" rel="noopener">Mauve: Measuring the gap between neural text and human text using divergence frontiers</a>. <span class="ref-venue">NeurIPS 2021.</span></li>
+          <li id="ref-hoogeboom2026beyond">Emiel Hoogeboom et al. <a href="https://arxiv.org/abs/2603.20155" target="_blank" rel="noopener">Beyond single tokens: Distilling discrete diffusion models via discrete mmd</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-szekely2013energy">Gábor J Székely and Maria L Rizzo. <a href="https://doi.org/10.1016/j.jspi.2013.03.018" target="_blank" rel="noopener">Energy statistics: A class of statistics based on distances</a>. <span class="ref-venue">Journal of statistical planning and inference 2013.</span></li>
+          <li id="ref-liu2023tinygsm">Bingbin Liu et al. <a href="https://arxiv.org/abs/2312.09241" target="_blank" rel="noopener">TinyGSM: Achieving &gt;80% on GSM8K with Small Language Models</a>. <span class="ref-venue">arXiv 2023.</span></li>
+          <li id="ref-kim2026stop">Jaeyeon Kim et al. <a href="https://proceedings.mlr.press/v306/kim26o.html" target="_blank" rel="noopener">Stop training for the worst: Progressive unmasking accelerates masked diffusion training</a>. <span class="ref-venue">ICML 2026.</span></li>
+          <li id="ref-draxler2026parallel2">Felix Draxler et al. <a href="https://arxiv.org/abs/2610.26693" target="_blank" rel="noopener">Parallel Language Models via Variational Decoding</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-abdessaied2026towards">Adnen Abdessaied et al. <a href="https://arxiv.org/abs/2612.06003" target="_blank" rel="noopener">Towards Training Your Language Flow Model from Scratch</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-barrault2024large">LCM team and Loïc Barrault et al. <a href="https://arxiv.org/abs/2412.08821" target="_blank" rel="noopener">Large Concept Models: Language Modeling in a Sentence Representation Space</a>. <span class="ref-venue">arXiv 2024.</span></li>
+          <li id="ref-tae2025tess2">Jaesung Tae et al. <a href="https://arxiv.org/abs/2502.13917" target="_blank" rel="noopener">TESS 2: A Large-Scale Generalist Diffusion Language Model</a>. <span class="ref-venue">ACL 2025.</span></li>
+          <li id="ref-han2024david">Xiaochuang Han et al. <a href="https://arxiv.org/abs/2305.14771" target="_blank" rel="noopener">David helps goliath: Inference-time collaboration between small specialized and large general diffusion lms</a>. <span class="ref-venue">NAACL 2024.</span></li>
+          <li id="ref-yu2026dsl">Longxuan Yu et al. <a href="https://arxiv.org/abs/2606.01024" target="_blank" rel="noopener">DSL-LLaDA: Scaling Continuous Denoising to 8B Masked Diffusion LMs</a>. <span class="ref-venue">Findings of EMNLP 2026.</span></li>
+          <li id="ref-jia2026llaco">Zijian Jia et al. <a href="https://arxiv.org/abs/2610.32604" target="_blank" rel="noopener">LLaCO: Continuous Diffusion for Large Language Models with Competition-Aware Semantic Scheduling</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-jo2026continuous">Jaehyeong Jo and Sung Ju Hwang. <a href="https://arxiv.org/abs/2502.11564" target="_blank" rel="noopener">Continuous Diffusion Model for Language Modeling</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-tang2026expanding">Sophia Tang and Pranam Chatterjee. <a href="https://arxiv.org/abs/2607.21585" target="_blank" rel="noopener">Expanding Flow Maps</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-schulman2017proximal">John Schulman et al. <a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noopener">Proximal policy optimization algorithms</a>. <span class="ref-venue">arXiv 2017.</span></li>
+          <li id="ref-ai2026joint">Xinyue Ai et al. <a href="https://proceedings.iclr.cc/paper_files/paper/2026/hash/4a8244cd160c6862ff144e14322c32bb-Abstract-Conference.html" target="_blank" rel="noopener">Joint distillation for fast likelihood evaluation and sampling in flow-based models</a>. <span class="ref-venue">ICLR 2026.</span></li>
+          <li id="ref-ouyang2026few">RuiKang OuYang et al. <a href="https://arxiv.org/abs/2606.29110" target="_blank" rel="noopener">Few-Step Boltzmann Generators via Scalable Likelihood Flow Maps</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-liu2026flow">Jie Liu et al. <a href="https://proceedings.neurips.cc/paper_files/paper/2025/hash/3a10c46572628d58cb44fb705f25cbbf-Abstract-Conference.html" target="_blank" rel="noopener">Flow-GRPO: Training Flow Matching Models via Online RL</a>. <span class="ref-venue">NeurIPS 2025.</span></li>
+          <li id="ref-li2026flowmap">Zhiqi Li, Wen Zhang and Bo Zhu. <a href="https://arxiv.org/abs/2607.00535" target="_blank" rel="noopener">Flow-Map GRPO: Reinforcement Learning for Few-Step Flow-Map Generators via Anchored Stochastic Composition</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-mammadov2026wtf">Abbas Mammadov et al. <a href="https://arxiv.org/abs/2609.27033" target="_blank" rel="noopener">WTF?! Simulation-Free Reinforcement Learning with Wasserstein-Tilted Flow Maps</a>. <span class="ref-venue">NeurIPS 2026.</span></li>
+          <li id="ref-han2026backpropagating">Xu Han, Jiajing Hu and Li-Ping Liu. <a href="https://arxiv.org/abs/2610.19080" target="_blank" rel="noopener">Backpropagating Verifier Rewards Through Continuous Flow Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-helbling2026flow">Alec Helbling et al. <a href="https://arxiv.org/abs/2606.29150" target="_blank" rel="noopener">Flow Reasoning Models: Turning Flows Into Efficient Recurrent Reasoners</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-suleymanzade2026thinking">Ayhan Suleymanzade et al. <a href="https://arxiv.org/abs/2609.11801" target="_blank" rel="noopener">Thinking with Looped Flows</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-baek2026generative">Junyeob Baek et al. <a href="https://arxiv.org/abs/2605.19376" target="_blank" rel="noopener">Generative recursive reasoning</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-li2026elf">Zeyu Michael Li et al. <a href="https://arxiv.org/abs/2609.29102" target="_blank" rel="noopener">ELF-R: Extending Continuous Diffusion Language Models to Reasoning</a>. <span class="ref-venue">arXiv 2026.</span></li>
+          <li id="ref-vankiem2026distribution">Paul Le Van Kiem et al. <a href="https://arxiv.org/abs/2609.40235" target="_blank" rel="noopener">Distribution Matching Distillation for Continuous Diffusion Language Models</a>. <span class="ref-venue">arXiv 2026.</span></li>
+        </ol>
+        <!-- refs:end -->
+      </section>
+    </article>
+
+    <section id="citation" class="bibtex-section wrap" aria-labelledby="citation-title">
+      <h2 id="citation-title" class="section-heading">Citation</h2>
+      <p class="section-note">If you find these insights useful in your research, please cite this post or <a href="https://www.alphaxiv.org/abs/2611.continuous-diffusion-flow-language-models">our survey</a> as follows:</p>
+      <div class="citation-box">
+        <button id="copy-bibtex" type="button" aria-label="Copy BibTeX citation" title="Copy BibTeX"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v12H8zM16 4H4v12"/></svg></button>
+        <pre><code id="bibtex-code">@misc{tang2026beyondthewords,
+  author = {Tang, Sophia and Lee, Chanhyuk and Eijkelboom, Floor and Kim, Jinwoo},
+  title = {Beyond the Words: A Continuous View of Language Generation},
+  howpublished = {Blog post},
+  month = dec,
+  year = {2026},
+  url = {https://continuous-lm.github.io/blog/}
+}
+
+@article{tang2026survey,
+  author = {Tang, Sophia and Lee, Chanhyuk and Eijkelboom, Floor and Kim, Jinwoo},
+  title = {A Survey on Continuous Diffusion and Flow Language Models},
+  url = {https://www.alphaxiv.org/abs/2611.continuous-diffusion-flow-language-models},
+  publisher = {alphaXiv},
+  year = {2026}
+}</code></pre>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><span>A Survey on Continuous Diffusion and Flow Language Models · 2026</span><a href="https://github.com/sophtang/Awesome-Continuous-Language-Models" target="_blank" rel="noopener">Paper list on GitHub</a></footer>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <div class="cite-tip" role="tooltip" hidden></div>
+</body>
+</html>
